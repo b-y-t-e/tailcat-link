@@ -1,14 +1,18 @@
 // Copyright (c) Andrzej Ból and contributors
 // SPDX-License-Identifier: BSD-3-Clause
 
+using System.Net;
 using Tailcat.Keys;
 using Tailcat.Net;
+using Tailcat.Tailcfg;
 
 namespace Tailcat.Link.Transport;
 
 /// <summary>
 /// The gateway every application outside a test uses: a real
-/// <see cref="TailcatNode"/> on Tailscale's public relays.
+/// <see cref="TailcatNode"/> on the relays the DERP map names — tailcat's
+/// public one unless <see cref="DerpMap"/> or <see cref="DerpMapOptions"/>
+/// says otherwise.
 /// </summary>
 public sealed class TailcatNodeGatewayFactory : INodeGatewayFactory
 {
@@ -45,6 +49,42 @@ public sealed class TailcatNodeGatewayFactory : INodeGatewayFactory
     /// </remarks>
     public IReadOnlyList<PeerTransport>? Transports { get; init; }
 
+    /// <summary>
+    /// The relays to use instead of fetching a map: every region a peer may
+    /// listen in, not only this machine's own. Null fetches the map from
+    /// <see cref="DerpMapOptions"/>.
+    /// </summary>
+    /// <remarks>
+    /// Every machine that is to reach this one must use the same map. An
+    /// address is a key and a region number, and an invitation code carries
+    /// that number: read against a different map it names another relay, or
+    /// none. A host also stores the region it chose and keeps it, so a map
+    /// that renumbers or drops that region strands every peer already paired.
+    /// </remarks>
+    public DerpMap? DerpMap { get; init; }
+
+    /// <summary>
+    /// Where the DERP map is fetched from when <see cref="DerpMap"/> is null:
+    /// <see cref="ExpandOptions.Url"/> names it, and the rest of the options
+    /// say how it is cached and fetched. The same rule as for
+    /// <see cref="DerpMap"/> applies — every machine must see the same map.
+    /// </summary>
+    public ExpandOptions DerpMapOptions { get; init; } = new();
+
+    /// <summary>
+    /// STUN servers this machine learns its public address from. Null uses
+    /// those the DERP map names and falls back to public ones when they
+    /// answer nothing.
+    /// </summary>
+    /// <remarks>
+    /// Naming them is also how a machine on private relays is kept from
+    /// asking anyone else: set, these are the only servers asked. Without a
+    /// public address a machine advertises only its LAN addresses, so a peer
+    /// on another network cannot punch a direct path to it and every session
+    /// stays on the relay — slower, and silent about it.
+    /// </remarks>
+    public IReadOnlyList<IPEndPoint>? StunServers { get; init; }
+
     /// <inheritdoc/>
     public async Task<INodeGateway> CreateAsync(
         NodePrivate privateKey,
@@ -59,6 +99,9 @@ public sealed class TailcatNodeGatewayFactory : INodeGatewayFactory
                 HandshakeTimeout = HandshakeTimeout,
                 Observer = Observer,
                 Transports = Transports,
+                DerpMap = DerpMap,
+                DerpMapOptions = DerpMapOptions,
+                StunServers = StunServers,
             },
             cancellationToken).ConfigureAwait(false);
         return new TailcatNodeGateway(node);
