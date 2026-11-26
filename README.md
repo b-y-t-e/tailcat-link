@@ -332,11 +332,10 @@ machine joined. More in [clients/browser](clients/browser/README.md).
 
 ## Good to know
 
-- **Requirements:** .NET 10. The direct path needs QUIC — Windows 11 / Server
-  2022+, macOS, or Linux with `libmsquic`. Without it (e.g. Windows 10) the
-  link still works, only over the relay. Windows 10 can be given QUIC by
-  referencing one package from your application; the `Tailcat.Link` package's
-  README says how.
+- **Requirements:** .NET 10. The direct path needs QUIC: on Windows 10 and
+  11 the `Tailcat.Link` package brings its own, and on macOS it is built in;
+  Linux needs `libmsquic`. Without it the link still works, only over the
+  relay.
 - **Some networks cannot be punched through.** Then everything stays on the
   relay: it works, just slower.
 - **Relays are Tailscale's public servers**, shared and rate-limited; they see

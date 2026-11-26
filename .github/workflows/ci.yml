@@ -204,9 +204,10 @@ jobs:
 
   # A single-file publish on Windows used to lose msquic.dll, which made QUIC
   # report itself unsupported and put every session on the relay — silently,
-  # because relayed sessions work. The package's buildTransitive targets copy
-  # it beside the executable; this publishes a consumer that way and fails
-  # unless QUIC is really there.
+  # because relayed sessions work. The package's buildTransitive targets put
+  # its own, patched msquic.dll beside the executable instead of the runtime's;
+  # this publishes a consumer that way and fails unless QUIC is there and comes
+  # from that DLL.
   single-file-quic:
     runs-on: windows-latest
     steps:
@@ -229,6 +230,7 @@ jobs:
             Where-Object { $_.BaseName -match '^Tailcat\.Link\.\d' } | Select-Object -First 1
           if (-not $pkg) { throw 'dotnet pack produced no Tailcat.Link package' }
           $version = $pkg.BaseName.Substring('Tailcat.Link.'.Length)
+          $bundled = (Get-FileHash src\Tailcat.Link\native\msquic\x64\msquic.dll).Hash
           # Outside the checkout, as the consume job does: inside it the repo's
           # Directory.Packages.props turns on central package management, and
           # restore refuses a PackageReference that carries a Version (NU1008).
@@ -243,9 +245,17 @@ jobs:
           "@ | Set-Content consumer.csproj
           @'
           #pragma warning disable CA1416
+          // What LinkHost does before it first asks about QUIC: Tailcat.Net's
+          // module initializer is what points the runtime at the bundled DLL.
+          System.Runtime.CompilerServices.RuntimeHelpers.RunModuleConstructor(typeof(Tailcat.Net.TailcatNode).Module.ModuleHandle);
           if (!System.Net.Quic.QuicListener.IsSupported) { Console.WriteLine("QUIC missing"); return 1; }
-          Console.WriteLine($"QUIC available beside {typeof(Tailcat.Link.TailcatLink).Assembly.GetName().Name}");
-          return 0;
+          var msquic = System.Diagnostics.Process.GetCurrentProcess().Modules.Cast<System.Diagnostics.ProcessModule>()
+            .FirstOrDefault(m => string.Equals(m.ModuleName, "msquic.dll", StringComparison.OrdinalIgnoreCase));
+          if (msquic is null) { Console.WriteLine("QUIC supported, but no msquic.dll loaded"); return 1; }
+          string version = msquic.FileVersionInfo.ProductVersion ?? "";
+          Console.WriteLine($"QUIC from {msquic.FileName}, {version}");
+          // The suffix build.ps1 gives the patched build; the runtime's copy has none.
+          return version.Contains("-tailcat", StringComparison.Ordinal) ? 0 : 2;
           '@ | Set-Content Program.cs
           @"
           <?xml version="1.0" encoding="utf-8"?>
@@ -259,16 +269,17 @@ jobs:
           "@ | Set-Content nuget.config
           dotnet publish -c Release -r win-x64 --self-contained -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o out
           if (-not (Test-Path out\msquic.dll)) { throw 'msquic.dll was not published beside the executable' }
+          if ((Get-FileHash out\msquic.dll).Hash -ne $bundled) { throw 'the msquic.dll beside the executable is not the bundled one' }
           .\out\consumer.exe
-          if ($LASTEXITCODE -ne 0) { throw 'the published consumer has no QUIC' }
+          if ($LASTEXITCODE -ne 0) { throw 'the published consumer has no QUIC from the bundled msquic.dll' }
 
-  # Windows 10's QUIC: the OpenSSL msquic.dll that Tailcat.Link.targets puts
-  # beside a framework-dependent consumer. There is no Windows 10 runner, so
-  # this holds the parts that fail silently: the DLL lands, it is the OpenSSL
-  # build at the version the targets name, the switch is left to run time,
-  # and that DLL loads and gives QUIC when the switch is on — which is what
-  # OpenSslQuicFallback does on a Windows below build 20145.
-  openssl-quic-fallback:
+  # The bundled msquic in a framework-dependent consumer built for no runtime
+  # in particular — the common case, and the one where nothing at build time
+  # may set the switch, since such an application may run on Linux. There is
+  # no Windows 10 runner; what fails silently is held here: the DLL lands, the
+  # runtimeconfig leaves the switch alone, and at run time the runtime loads
+  # the bundled DLL rather than its own.
+  bundled-msquic:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -280,13 +291,17 @@ jobs:
       - name: Pack
         run: dotnet pack src/Tailcat.Link --configuration Release -o artifacts
 
-      - name: A framework-dependent consumer gets the OpenSSL build beside it
+      - name: A framework-dependent consumer loads the bundled msquic
         shell: pwsh
         run: |
           $pkg = Get-ChildItem artifacts -Filter 'Tailcat.Link.*.nupkg' |
             Where-Object { $_.BaseName -match '^Tailcat\.Link\.\d' } | Select-Object -First 1
           if (-not $pkg) { throw 'dotnet pack produced no Tailcat.Link package' }
           $version = $pkg.BaseName.Substring('Tailcat.Link.'.Length)
+          $bundled = (Get-FileHash src\Tailcat.Link\native\msquic\x64\msquic.dll).Hash
+          # Outside the checkout, as the consume job does: inside it the repo's
+          # Directory.Packages.props turns on central package management, and
+          # restore refuses a PackageReference that carries a Version (NU1008).
           $consumer = Join-Path $env:RUNNER_TEMP consumer
           New-Item -ItemType Directory $consumer | Out-Null
           Set-Location $consumer
@@ -298,9 +313,17 @@ jobs:
           "@ | Set-Content consumer.csproj
           @'
           #pragma warning disable CA1416
+          // What LinkHost does before it first asks about QUIC: Tailcat.Net's
+          // module initializer is what points the runtime at the bundled DLL.
+          System.Runtime.CompilerServices.RuntimeHelpers.RunModuleConstructor(typeof(Tailcat.Net.TailcatNode).Module.ModuleHandle);
           if (!System.Net.Quic.QuicListener.IsSupported) { Console.WriteLine("QUIC missing"); return 1; }
-          Console.WriteLine($"QUIC available beside {typeof(Tailcat.Link.TailcatLink).Assembly.GetName().Name}");
-          return 0;
+          var msquic = System.Diagnostics.Process.GetCurrentProcess().Modules.Cast<System.Diagnostics.ProcessModule>()
+            .FirstOrDefault(m => string.Equals(m.ModuleName, "msquic.dll", StringComparison.OrdinalIgnoreCase));
+          if (msquic is null) { Console.WriteLine("QUIC supported, but no msquic.dll loaded"); return 1; }
+          string version = msquic.FileVersionInfo.ProductVersion ?? "";
+          Console.WriteLine($"QUIC from {msquic.FileName}, {version}");
+          // The suffix build.ps1 gives the patched build; the runtime's copy has none.
+          return version.Contains("-tailcat", StringComparison.Ordinal) ? 0 : 2;
           '@ | Set-Content Program.cs
           @"
           <?xml version="1.0" encoding="utf-8"?>
@@ -314,28 +337,11 @@ jobs:
           "@ | Set-Content nuget.config
           dotnet publish -c Release -o out
           if ($LASTEXITCODE -ne 0) { throw 'publish failed' }
-
-          $named = ([regex]'<_TailcatLinkMsQuicOpenSslVersion>([^<]+)<').Match(
-            (Get-Content "$env:GITHUB_WORKSPACE\src\Tailcat.Link\buildTransitive\Tailcat.Link.targets" -Raw)).Groups[1].Value
-          $openssl = Join-Path $env:USERPROFILE ".nuget\packages\microsoft.native.quic.msquic.openssl\$named\build\native\bin\x64\msquic.dll"
-          if (-not (Test-Path $openssl)) { throw "the OpenSSL msquic $named was not restored" }
           if (-not (Test-Path out\msquic.dll)) { throw 'no msquic.dll beside the consumer' }
-          if ((Get-FileHash out\msquic.dll).Hash -ne (Get-FileHash $openssl).Hash) { throw 'the msquic.dll beside the consumer is not the OpenSSL build' }
-          if ((Get-Content out\consumer.runtimeconfig.json -Raw) -match 'AppLocalMsQuic') { throw 'the switch was set at build time; the fallback decides at run time' }
-
-          # As published: this Windows has TLS 1.3 in Schannel, so the runtime's own copy.
+          if ((Get-FileHash out\msquic.dll).Hash -ne $bundled) { throw 'the msquic.dll beside the consumer is not the bundled one' }
+          if ((Get-Content out\consumer.runtimeconfig.json -Raw) -match 'AppLocalMsQuic') { throw 'the switch was set at build time; for no runtime in particular it is decided at run time' }
           dotnet out\consumer.dll
-          if ($LASTEXITCODE -ne 0) { throw 'the consumer has no QUIC' }
-
-          # With the switch on, as on Windows 10: the OpenSSL DLL must load and give QUIC.
-          $config = Get-Content out\consumer.runtimeconfig.json -Raw | ConvertFrom-Json
-          if (-not $config.runtimeOptions.configProperties) {
-            $config.runtimeOptions | Add-Member -NotePropertyName configProperties -NotePropertyValue ([pscustomobject]@{})
-          }
-          $config.runtimeOptions.configProperties | Add-Member -NotePropertyName 'System.Net.Quic.AppLocalMsQuic' -NotePropertyValue $true
-          $config | ConvertTo-Json -Depth 8 | Set-Content out\consumer.runtimeconfig.json
-          dotnet out\consumer.dll
-          if ($LASTEXITCODE -ne 0) { throw 'the OpenSSL msquic.dll gives no QUIC' }
+          if ($LASTEXITCODE -ne 0) { throw 'the consumer has no QUIC from the bundled msquic.dll' }
 
   # The second implementation of relay1. Its offline tests read the same record
   # vectors as Relay1VectorTests on the .NET side, so a wire format that drifts

@@ -30,4 +30,9 @@
     <Using Include="Tailcat.Net" />
   </ItemGroup>
 
+  <!-- The QUIC tests run on the msquic an application gets from the package,
+       the patched one, rather than on the runtime's. A project reference
+       does not bring a package's targets, so they are imported by hand. -->
+  <Import Project="..\..\src\Tailcat.Link\buildTransitive\Tailcat.Link.targets" />
+
 </Project>

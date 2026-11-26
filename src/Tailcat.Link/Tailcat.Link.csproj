@@ -73,6 +73,11 @@
          through another one, build/ the ones that reference it directly. -->
     <None Include="buildTransitive\Tailcat.Link.targets" Pack="true" PackagePath="buildTransitive\Tailcat.Link.targets" />
     <None Include="buildTransitive\Tailcat.Link.targets" Pack="true" PackagePath="build\Tailcat.Link.targets" />
+    <!-- The patched msquic the targets put beside an application, with the
+         licences of the two projects it is built from; native/msquic/README.md
+         is where it came from. -->
+    <None Include="native\msquic\*\msquic.dll" Pack="true" PackagePath="native\msquic\" />
+    <None Include="native\msquic\README.md;native\msquic\LICENSE.msquic;native\msquic\LICENSE.openssl" Pack="true" PackagePath="native\msquic\" />
   </ItemGroup>
 
   <ItemGroup>
@@ -87,14 +92,6 @@
          because the projects that reference them are not packages. Declared
          here so a consumer still gets them restored. -->
     <PackageReference Include="BouncyCastle.Cryptography" />
-    <!-- Restored so that Tailcat.Link.targets can put its msquic.dll beside an
-         application, for a Windows without QUIC of its own; nothing of it is
-         used here. Every asset is excluded but "native", which this package
-         has none of: excluding that too makes NuGet leave the dependency out
-         of the nuspec altogether, and no application ever restored it. The
-         build assets, its C++ targets, stay out of every project. -->
-    <PackageReference Include="Microsoft.Native.Quic.MsQuic.OpenSSL"
-                      ExcludeAssets="compile;runtime;contentfiles;build;buildtransitive;analyzers" />
     <PackageReference Include="Sodium.Core" />
     <PackageReference Include="System.Formats.Cbor" />
   </ItemGroup>

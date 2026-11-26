@@ -46,10 +46,10 @@ reach a peer whose announcement was heard locally. Open questions:
 
 ## ~~QUIC on Windows 10: done, CI could hold it~~
 
-Done: the CI job `openssl-quic-fallback` packs and consumes the package
-framework-dependent, checks that the OpenSSL `msquic.dll` lands beside it at
-the version the targets name, and that it loads and gives QUIC with the
-switch on. There is no Windows 10 runner to do more.
+Done: the package now carries its own patched msquic for every Windows, and
+the CI jobs `bundled-msquic` and `single-file-quic` pack and consume it,
+framework-dependent and single-file, and check that the runtime loads that DLL
+and gets QUIC from it. There is no Windows 10 runner to do more.
 
 ## ~~A direct path on a carrier gave up once in 30 s~~
 

@@ -1,44 +1,35 @@
 <Project>
 
   <!--
-    QUIC on a Windows that has none of its own.
+    The msquic.dll this package carries, on every Windows.
 
-    The msquic.dll .NET ships takes TLS 1.3 from Schannel, which arrived with
-    Windows 11 and Server 2022; on Windows 10 QUIC reports itself unsupported,
-    the node offers relay1 only, and every session is carried by the relay
-    with no direct path. Microsoft also builds msquic against OpenSSL, which
-    brings its own TLS 1.3 and runs on Windows 10, and System.Net.Quic asks
-    which build it was handed before it asks which Windows it is on.
+    It is msquic 2.6.4 with one fix Microsoft has merged but not released: a
+    connection attempt that timed out left its receive buffer behind
+    (microsoft/msquic#6333). A link attempts connections that never form as a
+    matter of course — every punch that fails, every peer that is switched
+    off — so a long-running process grew without bound on every msquic
+    there is: .NET's own, Windows 11's, and Microsoft's OpenSSL package.
+    native/msquic/README.md says how it was built and when it can go.
 
-    Two ways that build reaches an application:
+    It is built against OpenSSL rather than Schannel, so it runs on Windows 10
+    too, which has no TLS 1.3 in Schannel and so no QUIC of its own: one DLL
+    for every Windows, rather than a fix for some of them.
 
-    - By default, as a fallback. Tailcat.Link depends on the package, and this
-      puts its msquic.dll beside a framework-dependent application, where the
-      runtime does not look unless told to. Tailcat.Net tells it to when it
-      loads, on a Windows below build 20145 only (OpenSslQuicFallback.cs), so
-      Windows 11 keeps the copy Windows Update maintains. A self-contained or
-      single-file application has the runtime's own msquic.dll in that very
-      place, under that very name; it gets no fallback, and a Windows 10
-      running it is relayed, as before.
+    What this file does, for an application built for Windows:
 
-    - On every Windows, when the application asks: it references the package
-      itself, and the reference is the switch —
+    - puts the DLL beside the application, built or published, and never
+      inside a single-file bundle, which cannot load a native library;
+    - drops the runtime's own msquic.dll from a self-contained application,
+      which would land on the same name;
+    - and, for an application built for a Windows runtime, tells the runtime
+      to load it from there. One built for no runtime in particular may run
+      on Linux, where that switch would hide libmsquic, so Tailcat.Net decides
+      at run time instead (BundledMsQuic.cs).
 
-        <PackageReference Include="Microsoft.Native.Quic.MsQuic.OpenSSL"
-                          GeneratePathProperty="true" ExcludeAssets="all" />
-
-      That changes the TLS stack under QUIC on Windows 11 too, and works for a
-      self-contained or single-file application, whose own copy is dropped.
-
-    Each of the three parts of the second — the DLL beside the application,
-    the runtime told to load it from there, the runtime's own kept out — is
-    here because leaving it out fails silently, as a link that is merely
-    relayed.
+    <TailcatLinkBundledMsQuic>false</TailcatLinkBundledMsQuic> keeps the
+    runtime's msquic instead, leak and all, and on Windows 10 no QUIC.
   -->
   <PropertyGroup>
-    <!-- In step with Directory.Packages.props; LinkPackagingTests holds the two together. -->
-    <_TailcatLinkMsQuicOpenSslVersion>2.6.4</_TailcatLinkMsQuicOpenSslVersion>
-
     <_TailcatLinkMsQuicArch Condition="$(RuntimeIdentifier.StartsWith('win')) and $(RuntimeIdentifier.EndsWith('-x64'))">x64</_TailcatLinkMsQuicArch>
     <_TailcatLinkMsQuicArch Condition="$(RuntimeIdentifier.StartsWith('win')) and $(RuntimeIdentifier.EndsWith('-x86'))">x86</_TailcatLinkMsQuicArch>
     <_TailcatLinkMsQuicArch Condition="$(RuntimeIdentifier.StartsWith('win')) and $(RuntimeIdentifier.EndsWith('-arm64'))">arm64</_TailcatLinkMsQuicArch>
@@ -46,27 +37,20 @@
       No runtime named. What the application says it is built for comes first:
       a 32-bit one built on a 64-bit machine was handed that machine's DLL,
       which it cannot load, and with the switch set it is left no other. That
-      is QUIC gone on every Windows, the ones that had it included. Only an
-      application that says nothing is taken to run where it was built.
+      is QUIC gone on every Windows. Only an application that says nothing is
+      taken to run where it was built.
     -->
     <_TailcatLinkMsQuicArch Condition="'$(RuntimeIdentifier)' == '' and '$(OS)' == 'Windows_NT' and ('$(PlatformTarget)' == 'x64' or '$(PlatformTarget)' == 'x86' or '$(PlatformTarget)' == 'arm64')">$(PlatformTarget.ToLowerInvariant())</_TailcatLinkMsQuicArch>
     <_TailcatLinkMsQuicArch Condition="'$(RuntimeIdentifier)' == '' and '$(OS)' == 'Windows_NT' and '$(_TailcatLinkMsQuicArch)' == ''">$([System.Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture.ToString().ToLowerInvariant())</_TailcatLinkMsQuicArch>
 
-    <!-- Asked for on every Windows: the application's own reference. -->
-    <_TailcatLinkOpenSslEverywhere Condition="'$(PkgMicrosoft_Native_Quic_MsQuic_OpenSSL)' != ''">true</_TailcatLinkOpenSslEverywhere>
-    <_TailcatLinkOpenSslRoot Condition="'$(_TailcatLinkOpenSslEverywhere)' == 'true'">$(PkgMicrosoft_Native_Quic_MsQuic_OpenSSL)</_TailcatLinkOpenSslRoot>
-    <!-- Otherwise the fallback, from the copy this package's dependency restored.
-         NuGetPackageRoot comes with a trailing slash or without, depending on
-         how the package folder was configured; without one, the path ran
-         into the folder's name and the fallback silently found nothing. -->
-    <_TailcatLinkOpenSslRoot Condition="'$(_TailcatLinkOpenSslEverywhere)' != 'true' and '$(SelfContained)' != 'true' and '$(PublishSingleFile)' != 'true' and '$(NuGetPackageRoot)' != ''">$([MSBuild]::EnsureTrailingSlash('$(NuGetPackageRoot)'))microsoft.native.quic.msquic.openssl\$(_TailcatLinkMsQuicOpenSslVersion)</_TailcatLinkOpenSslRoot>
-
-    <_TailcatLinkOpenSslMsQuic Condition="'$(_TailcatLinkOpenSslRoot)' != '' and '$(_TailcatLinkMsQuicArch)' != ''">$(_TailcatLinkOpenSslRoot)\build\native\bin\$(_TailcatLinkMsQuicArch)\msquic.dll</_TailcatLinkOpenSslMsQuic>
-    <_TailcatLinkOpenSslMsQuic Condition="'$(_TailcatLinkOpenSslMsQuic)' != '' and !Exists('$(_TailcatLinkOpenSslMsQuic)')"></_TailcatLinkOpenSslMsQuic>
+    <!-- The same relative path from build/, from buildTransitive/, and from the
+         source tree, where projects in this repository import this file. -->
+    <_TailcatLinkMsQuic Condition="'$(TailcatLinkBundledMsQuic)' != 'false' and '$(_TailcatLinkMsQuicArch)' != ''">$([MSBuild]::NormalizePath('$(MSBuildThisFileDirectory)..\native\msquic\$(_TailcatLinkMsQuicArch)\msquic.dll'))</_TailcatLinkMsQuic>
+    <_TailcatLinkMsQuic Condition="'$(_TailcatLinkMsQuic)' != '' and !Exists('$(_TailcatLinkMsQuic)')"></_TailcatLinkMsQuic>
   </PropertyGroup>
 
-  <ItemGroup Condition="'$(_TailcatLinkOpenSslMsQuic)' != ''">
-    <None Include="$(_TailcatLinkOpenSslMsQuic)"
+  <ItemGroup Condition="'$(_TailcatLinkMsQuic)' != ''">
+    <None Include="$(_TailcatLinkMsQuic)"
           Link="msquic.dll"
           Visible="false"
           CopyToOutputDirectory="PreserveNewest"
@@ -74,8 +58,8 @@
           ExcludeFromSingleFile="true" />
   </ItemGroup>
 
-  <!-- Only when asked for everywhere; the fallback decides at run time. -->
-  <ItemGroup Condition="'$(_TailcatLinkOpenSslMsQuic)' != '' and '$(_TailcatLinkOpenSslEverywhere)' == 'true'">
+  <!-- Only where the application can run nowhere but Windows; see above. -->
+  <ItemGroup Condition="'$(_TailcatLinkMsQuic)' != '' and $(RuntimeIdentifier.StartsWith('win'))">
     <RuntimeHostConfigurationOption Include="System.Net.Quic.AppLocalMsQuic" Value="true" />
   </ItemGroup>
 
@@ -86,26 +70,26 @@
   -->
   <Target Name="TailcatLinkDropTheRuntimesMsQuic"
           AfterTargets="ResolveRuntimePackAssets"
-          Condition="'$(_TailcatLinkOpenSslMsQuic)' != '' and '$(_TailcatLinkOpenSslEverywhere)' == 'true'">
+          Condition="'$(_TailcatLinkMsQuic)' != ''">
     <ItemGroup>
       <RuntimePackAsset Remove="@(RuntimePackAsset)" Condition="'%(Filename)%(Extension)' == 'msquic.dll'" />
     </ItemGroup>
   </Target>
 
   <!--
-    A single-file publish on Windows leaves msquic.dll behind: it is neither
+    Kept for an application that turned the bundled DLL off. A single-file
+    publish on Windows leaves the runtime's msquic.dll behind: it is neither
     bundled into the executable nor copied beside it, so QUIC reports itself
     unsupported and every session is carried by the relay, with no direct path
     and no retransmission. The executable finds msquic.dll next to itself, so
-    that is where it goes. Nothing to set: it happens on publish. Not when the
-    OpenSSL build was asked for everywhere, which is already beside it.
+    that is where it goes.
   -->
   <Target Name="TailcatLinkKeepMsQuicBesideSingleFile"
           BeforeTargets="_ComputeFilesToBundle"
-          Condition="'$(_TailcatLinkOpenSslEverywhere)' != 'true' and '$(PublishSingleFile)' == 'true' and '$(RuntimeIdentifier)' != '' and $(RuntimeIdentifier.StartsWith('win'))">
+          Condition="'$(_TailcatLinkMsQuic)' == '' and '$(PublishSingleFile)' == 'true' and '$(RuntimeIdentifier)' != '' and $(RuntimeIdentifier.StartsWith('win'))">
     <ItemGroup>
-      <_TailcatLinkMsQuic Include="@(RuntimePackAsset)" Condition="'%(Filename)%(Extension)' == 'msquic.dll'" />
-      <ResolvedFileToPublish Include="@(_TailcatLinkMsQuic)"
+      <_TailcatLinkRuntimeMsQuic Include="@(RuntimePackAsset)" Condition="'%(Filename)%(Extension)' == 'msquic.dll'" />
+      <ResolvedFileToPublish Include="@(_TailcatLinkRuntimeMsQuic)"
                              RelativePath="msquic.dll"
                              CopyToPublishDirectory="PreserveNewest"
                              ExcludeFromSingleFile="true" />

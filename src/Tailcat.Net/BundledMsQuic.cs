@@ -6,19 +6,23 @@ using System.Runtime.CompilerServices;
 namespace Tailcat.Net;
 
 /// <summary>
-/// Gives a Windows without TLS 1.3 in Schannel — Windows 10, Server 2019 —
-/// the OpenSSL build of msquic, and leaves every other Windows on its own.
+/// Has the runtime load the msquic.dll beside the application — the one
+/// <c>Tailcat.Link</c> carries — on every Windows.
 /// </summary>
 /// <remarks>
 /// <para>
-/// The msquic.dll .NET ships takes TLS 1.3 from Schannel, and
-/// <c>System.Net.Quic</c> refuses it below build 20145; such a node offers
-/// relay1 only and never leaves the relay. The OpenSSL build brings its own
-/// TLS 1.3 and passes, because the runtime checks the Windows version only for
-/// Schannel. <c>Tailcat.Link.targets</c> puts that build beside a
-/// framework-dependent application as <c>msquic.dll</c>, where the runtime
-/// does not look unless told to — and this tells it to, on such a Windows only.
-/// Windows 11 keeps the copy Windows Update maintains.
+/// That build carries a fix for a leak in every msquic released so far: a
+/// connection attempt that timed out left its receive buffer behind, and a
+/// node makes attempts that never form as a matter of course. It is built on
+/// OpenSSL, so it also brings QUIC to a Windows whose Schannel has no TLS 1.3
+/// — Windows 10, Server 2019 — which the runtime's own copy refuses there.
+/// </para>
+/// <para>
+/// <c>Tailcat.Link.targets</c> puts it beside the application and, for one
+/// built for a Windows runtime, sets the switch itself. One built for no
+/// runtime in particular may run on Linux, where the switch would hide
+/// libmsquic, so it is set here, on Windows only, and only when there is
+/// something beside the application to load.
 /// </para>
 /// <para>
 /// A switch the application set itself is left alone, either way. And it has
@@ -28,14 +32,10 @@ namespace Tailcat.Net;
 /// already, and gets what it decided.
 /// </para>
 /// </remarks>
-internal static class OpenSslQuicFallback
+internal static class BundledMsQuic
 {
     /// <summary>The runtime's switch: load msquic.dll from beside the application.</summary>
     internal const string AppLocalMsQuic = "System.Net.Quic.AppLocalMsQuic";
-
-    // System.Net.Quic's own threshold (MsQuicApi.s_minWindowsVersion): the
-    // first build whose Schannel has TLS 1.3.
-    private const int FirstBuildWithTls13 = 20145;
 
     /// <summary>What was decided when the library loaded, for the warning that explains it.</summary>
     internal static bool Applied { get; private set; }
@@ -48,12 +48,12 @@ internal static class OpenSslQuicFallback
         try
         {
             Applied = Apply(
-                oldWindows: OperatingSystem.IsWindows() && !OperatingSystem.IsWindowsVersionAtLeast(10, 0, FirstBuildWithTls13),
+                windows: OperatingSystem.IsWindows(),
                 besideApplication: File.Exists(Path.Combine(AppContext.BaseDirectory, "msquic.dll")),
                 alreadyDecided: AppContext.TryGetSwitch(AppLocalMsQuic, out _),
                 set: () => AppContext.SetSwitch(AppLocalMsQuic, true));
         }
-#pragma warning disable CA1031 // Nothing here may stop the library loading: at worst the node offers relay1, as it would have anyway.
+#pragma warning disable CA1031 // Nothing here may stop the library loading: at worst the node runs on the runtime's msquic, as it would have anyway.
         catch (Exception)
 #pragma warning restore CA1031
         {
@@ -61,9 +61,9 @@ internal static class OpenSslQuicFallback
     }
 
     /// <summary>The decision itself, apart from the process it is made in.</summary>
-    internal static bool Apply(bool oldWindows, bool besideApplication, bool alreadyDecided, Action set)
+    internal static bool Apply(bool windows, bool besideApplication, bool alreadyDecided, Action set)
     {
-        if (!oldWindows || !besideApplication || alreadyDecided)
+        if (!windows || !besideApplication || alreadyDecided)
         {
             return false;
         }

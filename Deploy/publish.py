@@ -43,6 +43,19 @@ ENV_FILE   = SCRIPT_DIR / ".env"
 # a package, so pushing them first would briefly offer a dependency nobody can resolve. Each entry
 # names the assemblies its lib/ folder must carry — Tailcat.Link's are mostly bundled from projects
 # that are not packages of their own, which is the part that breaks quietly.
+# Files beside the assemblies that a package must carry, by package. Tailcat.Link's msquic.dll is
+# what every Windows loads instead of the runtime's leaking copy; a package without it still
+# installs and runs, on that copy, and nothing says so.
+REQUIRED_FILES = {
+    "Tailcat.Link": [
+        "native/msquic/x64/msquic.dll",
+        "native/msquic/x86/msquic.dll",
+        "native/msquic/arm64/msquic.dll",
+        "native/msquic/LICENSE.msquic",
+        "native/msquic/LICENSE.openssl",
+    ],
+}
+
 PACKAGES = [
     ("Tailcat.Link",
      REPO_ROOT / "src" / "Tailcat.Link" / "Tailcat.Link.csproj",
@@ -126,7 +139,7 @@ def find_nupkg(package_id: str, version: str) -> Path:
     return matches[0]
 
 
-def verify_package(nupkg: Path, expected_assemblies: list):
+def verify_package(package_id: str, nupkg: Path, expected_assemblies: list):
     """Refuse to push a package whose bundled assemblies went missing.
 
     A pushed version can be unlisted but never replaced, so this is checked here rather than
@@ -141,6 +154,12 @@ def verify_package(nupkg: Path, expected_assemblies: list):
         print("       The IncludeReferencedProjectsInPackage target in Tailcat.Link.csproj is what")
         print("       puts them there. Anything it drops is a TypeLoadException on install.")
         sys.exit(1)
+    for required in REQUIRED_FILES.get(package_id, []):
+        if required not in names:
+            print(f"\nERROR: {nupkg.name} does not carry {required}")
+            print("       Tailcat.Link.csproj packs src/Tailcat.Link/native/msquic; build.ps1 there")
+            print("       builds what goes in it.")
+            sys.exit(1)
     for required in ("LICENSE", "README.md"):
         if required not in names:
             print(f"\nERROR: {nupkg.name} does not carry {required}")
@@ -203,7 +222,7 @@ def main():
     for package_id, csproj, expected_assemblies in PACKAGES:
         run(["dotnet", "pack", str(csproj), "-c", "Release", "-o", str(ARTIFACTS)], cwd=REPO_ROOT)
         nupkg = find_nupkg(package_id, version)
-        verify_package(nupkg, expected_assemblies)
+        verify_package(package_id, nupkg, expected_assemblies)
         packed.append((package_id, nupkg))
 
     # 4. Push. Everything is packed and verified before anything goes out: a half-released version

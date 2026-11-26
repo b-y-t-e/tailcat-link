@@ -280,39 +280,33 @@ whichever path is better. The relay only ever sees QUIC packets it cannot
 read.
 
 Requires .NET 10. QUIC — which is what carries a session onto a direct path —
-needs Windows 11 or Server 2022 and later, macOS, or Linux with `libmsquic`
-installed; .NET does not carry its own copy. Where it is missing, including
-on Windows 10, the link still works: the two ends negotiate `relay1` instead
-and the session stays on the relay, slower but no different to use. See
-`docs/relay1.md`.
+is there on every Windows this package runs on (see below), on macOS, and on
+Linux with `libmsquic` installed. Where it is missing the link still works:
+the two ends negotiate `relay1` instead and the session stays on the relay,
+slower but no different to use. See `docs/relay1.md`.
 
-**Windows 10 gets QUIC by itself**, and with it the direct path. What it
-lacks is TLS 1.3 in Schannel, which the `msquic.dll` .NET ships depends on;
-Microsoft also publishes msquic built against OpenSSL, which does not. This
-package depends on that build, puts its `msquic.dll` beside a
-framework-dependent application, and tells .NET to load it on a Windows below
-build 20145 only — Windows 10, Server 2019. Windows 11 keeps the copy Windows
-Update maintains. Nothing to set.
+**On Windows this package brings its own `msquic.dll`**, and .NET loads it
+instead of its own copy — on Windows 10 and 11, framework-dependent,
+self-contained and single-file alike. Nothing to set. It is msquic 2.6.4 with
+a fix Microsoft has merged but not yet released: every msquic so far leaks
+memory on Windows each time a connection attempt times out, which a link does
+as a matter of course, so a long-running process grew without bound. It is
+built against OpenSSL, which is also what gives Windows 10 QUIC at all: its
+Schannel has no TLS 1.3, and .NET refuses a Schannel msquic there. The
+package's `native/msquic/README.md` says how it was built and when it goes.
 
-A self-contained or single-file application carries .NET's own `msquic.dll`
-in that place, under that name, so it gets no such fallback: on Windows 10 it
-is relayed, and `LinkHost` says so. To have the OpenSSL build there — on
-*every* Windows it runs on, Windows 11 included — reference it yourself:
-
-```xml
-<PackageReference Include="Microsoft.Native.Quic.MsQuic.OpenSSL" Version="2.6.4"
-                  GeneratePathProperty="true" ExcludeAssets="all" />
-```
-
-`GeneratePathProperty` is what lets this package find the DLL. One DLL is
-copied, for the architecture the application is built for
+One DLL is copied, for the architecture the application is built for
 (`RuntimeIdentifier`, else `PlatformTarget`, else the machine building it),
 so a build with neither carried to a machine of another architecture has no
-QUIC there: name the runtime when you publish for one. The fallback is
-decided when this library loads; an application that used QUIC before
-touching it has decided already. .NET does not test against the OpenSSL
-build on Windows 10; it has been checked here on a real Windows 10 (build
-19045), framework-dependent, connecting directly to a Windows 11 host.
+QUIC there: name the runtime when you publish for one. For an application
+built for no runtime in particular, .NET is told to use it when this library
+loads; one that used QUIC before touching the library has decided already.
+To keep .NET's own msquic — with the leak, and on Windows 10 with no QUIC —
+set this in the application's project:
+
+```xml
+<TailcatLinkBundledMsQuic>false</TailcatLinkBundledMsQuic>
+```
 
 A browser can hold one of these links too, over the same `relay1`: the host
 is written exactly as above and never learns which arrived. The JavaScript

@@ -362,10 +362,11 @@ library is, roughly how the relays work, and examples that compile.
   failing (it used to be a flat 30 s). Chaos tests switch direct paths off with
   `FakeRelayGatewayFactory.DirectPaths = false`, because loopback always punches.
 - **A single-file publish loses msquic.dll.** QUIC then reports itself missing
-  and every session goes through the relay, silently. The package ships
-  `buildTransitive/Tailcat.Link.targets`, which copies it beside the executable
-  on publish; `LinkHost` warns when a Windows that has QUIC reports none; the CI
-  job `single-file-quic` publishes a consumer that way and fails without QUIC.
+  and every session goes through the relay, silently. The bundled msquic (below)
+  is copied beside the executable with `ExcludeFromSingleFile`, and with it
+  turned off `Tailcat.Link.targets` still copies the runtime's there; `LinkHost`
+  warns when a Windows reports no QUIC; the CI job `single-file-quic` publishes
+  a consumer that way and fails without QUIC.
 - **relay1 remembers which peer streams were opened, not which were closed.**
   A frame for a stream this end closed must not reopen it, and ids can arrive
   out of turn, so something per id is kept. Counting closures kept every id
@@ -446,27 +447,25 @@ let one bounced probe abort the receive a peer's answer was arriving on. The
 path will not form, because a failed punch looks exactly like a peer that is
 switched off.
 
-**Windows 10 gets QUIC by itself.** What it lacks is TLS 1.3 in Schannel, not
-QUIC: `System.Net.Quic` checks the Windows version only when the msquic it
-loaded says its TLS is Schannel. `Tailcat.Link` depends on
-`Microsoft.Native.Quic.MsQuic.OpenSSL`; `Tailcat.Link.targets` puts its
-`msquic.dll` beside a framework-dependent application, and
-`OpenSslQuicFallback` — a module initializer in `Tailcat.Net`, because the
-runtime reads the switch once — sets `System.Net.Quic.AppLocalMsQuic` on a
-Windows below build 20145 only, so Windows 11 stays on the copy Windows Update
-patches. Self-contained and single-file applications have the runtime's own
-`msquic.dll` in that place and get no fallback, unless they reference the
-package themselves with `GeneratePathProperty="true"`, which means OpenSSL on
-every Windows (the switch in runtimeconfig, the runtime's copy dropped). Two
-things that failed silently on the way, each found by packing and consuming:
-NuGet leaves a dependency with every asset excluded out of the nuspec (one
-asset, `native`, stays included), and `NuGetPackageRoot` may come without its
-trailing slash.
-`dotnet run --project src/Tailcat.Demo -p:OpenSslQuic=true -- …` is the demo
-on it. Verified on a real Windows 10 Pro, build 19045 (2026-11-12): a
-framework-dependent application consuming the packed package got QUIC from
-the fallback and went direct to a Windows 11 host, 7.6 ms; a self-contained
-one did not, as documented.
+**Tailcat.Link carries its own msquic.dll, on every Windows.** Every msquic
+released so far leaks on Windows when a connection attempt times out
+(microsoft/msquic#6333, merged, in no release) — .NET's 2.5.12, Windows 11's,
+Microsoft's OpenSSL package 2.6.4 — and a link makes such attempts as a matter
+of course. `src/Tailcat.Link/native/msquic/` holds 2.6.4 with the fix for x64,
+x86 and arm64, built by `build.ps1` there; its README says from what, and when
+it can go. Built against OpenSSL, because Windows 10's Schannel has no TLS 1.3
+and `System.Net.Quic` refuses a Schannel msquic there: one DLL is QUIC on
+Windows 10 and 11 alike. `Tailcat.Link.targets` copies it beside the
+application, drops the runtime's copy from a self-contained one, and for an
+application built for a `win-*` runtime sets `System.Net.Quic.AppLocalMsQuic`
+in runtimeconfig; for one built for no runtime `BundledMsQuic` — a module
+initializer in `Tailcat.Net`, because the runtime reads the switch once — sets
+it on Windows only, since on Linux the switch would hide `libmsquic`.
+`TailcatLinkBundledMsQuic=false` is the way out. The repository's demo and QUIC
+test projects import the targets, so they run on it too. The cost: an msquic
+security fix reaches applications only through a rebuilt DLL and a new
+`Tailcat.Link`. `BundledMsQuicTests` checks each DLL is built for its
+architecture and carries the `-tailcat` version suffix.
 
 **QUIC is narrower than "Windows, Linux, macOS"**: Windows 10 has none of its
 own and Linux needs `libmsquic` from the distro. That is no longer fatal — such a

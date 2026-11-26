@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
 using System.Collections.Concurrent;
+using System.Runtime.CompilerServices;
 using Microsoft.Extensions.Logging;
 using Tailcat.Keys;
 using Tailcat.Link.Diagnostics;
@@ -91,31 +92,25 @@ internal sealed class LinkHost : ILinkHost, ILinkHandlers, IDisposable
         WarnIfQuicIsMissing();
     }
 
-    // Windows 11 and Server 2022 have QUIC; a process there without it almost
-    // always lost msquic.dll on the way to being published. It still works,
-    // relayed, which is exactly why nobody would notice without being told.
+    // Every Windows has QUIC with this package: it brings its own msquic.dll.
+    // A process there without it lost that DLL on the way to being deployed,
+    // or was told to use the runtime's on a Windows that has none. It still
+    // works, relayed, which is exactly why nobody would notice without being
+    // told.
     private void WarnIfQuicIsMissing()
     {
-        if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 20348) && !System.Net.Quic.QuicListener.IsSupported)
+        // Asking is what makes the runtime pick an msquic, once for the
+        // process, and nothing of Tailcat.Net may have run yet: its module
+        // initializer, which points the runtime at the bundled DLL, has to go
+        // first or the warning itself would load the leaking copy.
+        RuntimeHelpers.RunModuleConstructor(typeof(TailcatNode).Module.ModuleHandle);
+        if (OperatingSystem.IsWindows() && !System.Net.Quic.QuicListener.IsSupported)
         {
             _log.Warn(
-                "QUIC is not available although this Windows supports it, so every session will go through the relay " +
-                "with no direct path. msquic.dll is probably missing beside the executable; publish with the " +
-                "Tailcat.Link package so it is copied there.");
-        }
-        else if (OperatingSystem.IsWindows() && !System.Net.Quic.QuicListener.IsSupported)
-        {
-            // Said for the same reason: relayed works, so nothing else would
-            // ever point at the cause, and here there is something to do.
-            // The fallback comes beside a framework-dependent application by
-            // itself; what is left without it is a self-contained or
-            // single-file one, which carries the runtime's own msquic.dll
-            // under the same name.
-            _log.Warn(
-                "This Windows has no QUIC of its own (it arrived with Windows 11 and Server 2022), so every session " +
-                "will go through the relay with no direct path. A framework-dependent application gets one from " +
-                "Tailcat.Link by itself; a self-contained or single-file one needs a reference to " +
-                "Microsoft.Native.Quic.MsQuic.OpenSSL; see the Tailcat.Link README.");
+                "QUIC is not available, so every session will go through the relay with no direct path. " +
+                "Tailcat.Link brings its own msquic.dll for every Windows, and it is probably missing beside the " +
+                "executable: deploy it with the application, and do not set TailcatLinkBundledMsQuic to false on " +
+                "a Windows older than Windows 11, which has no QUIC of its own.");
         }
     }
 

@@ -72,8 +72,10 @@ node tools/field-test/summary.mjs js.jsonl
 ```
 
 `--relay-only` on the .NET client is a machine without QUIC — Windows 10, a
-Linux without `libmsquic` — on one that has it. `-p:OpenSslQuic=true` when
-building the demo is a Windows 10 machine given QUIC by the OpenSSL build.
+Linux without `libmsquic` — on one that has it. The demo runs on the msquic
+Tailcat.Link carries, so a Windows 10 machine has QUIC by itself;
+`-p:TailcatLinkBundledMsQuic=false` puts it back on the runtime's copy, which
+on Windows 10 means none.
 `direct=0` on the page turns `directPath` off; `stun=0` leaves only the
 machines' own networks.
 
@@ -87,7 +89,7 @@ machines' own networks.
 | JavaScript | .NET | relayed (relay1; .NET has no WebRTC) |
 | .NET | .NET, same / other network | direct (QUIC) |
 | .NET | .NET `--relay-only` | relayed (relay1) |
-| .NET | .NET on OpenSSL msquic | direct (QUIC) |
+| .NET | .NET on Windows 10 | direct (QUIC) |
 | .NET | browser or phone | relayed (relay1) |
 | either | several clients at once | each as above, none affecting another |
 

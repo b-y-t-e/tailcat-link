@@ -515,17 +515,27 @@ narrower than "no QUIC". What it lacks is TLS 1.3 in Schannel, which the
 `msquic.dll` .NET ships is built on; `System.Net.Quic` loads the library,
 asks it which TLS provider it has, and checks the Windows version *only* for
 Schannel (`MsQuicApi.cs`). Microsoft publishes the same library built against
-OpenSSL, as `Microsoft.Native.Quic.MsQuic.OpenSSL`, and that one passes. So an
-application that references the package gets QUIC on Windows 10, and with it
-everything `PeerLink` does: `Tailcat.Link.targets` copies the DLL beside the
-application, sets `System.Net.Quic.AppLocalMsQuic` so that the runtime loads
-it from there rather than from beside `System.Net.Quic`, and keeps the
-runtime's own copy out of a self-contained publish, where the two would land
-on one name. Nothing in the library changed. It is the application's choice
-and not a dependency of the package, because it swaps the TLS stack under
-QUIC on every Windows the application runs on and is a native binary someone
-has to keep current. `tailcat-demo` takes it with `-p:OpenSslQuic=true`,
-which is how to check a Windows 10 machine: `natcheck`, then `listen` and
+OpenSSL, as `Microsoft.Native.Quic.MsQuic.OpenSSL`, and that one passes. For a
+while `Tailcat.Link` depended on that package and loaded it on Windows 10
+only, leaving Windows 11 on the runtime's copy.
+
+Then msquic turned out to leak on Windows whenever a connection attempt timed
+out ([microsoft/msquic#6333](https://github.com/microsoft/msquic/pull/6333)):
+the socket's receive buffer was never freed. A link makes such attempts as a
+matter of course, so a long-running process grew without bound, on every
+msquic there was — the runtime's 2.5.12 and the OpenSSL package's 2.6.4
+alike. The fix is merged and in no release. So the package now carries its own
+msquic, 2.6.4 with that fix, built against OpenSSL so one DLL serves Windows 10
+and 11, and loads it on every Windows: `Tailcat.Link.targets` copies it beside
+the application and keeps the runtime's own copy out of a self-contained
+publish, where the two would land on one name; for an application built for a
+Windows runtime it also sets `System.Net.Quic.AppLocalMsQuic` in the
+runtimeconfig, and for one built for none `BundledMsQuic`, a module
+initializer in `Tailcat.Net`, sets it at run time on Windows only — set on
+Linux, it would hide `libmsquic`. The cost is that a fix to msquic reaches an
+application only through a new `Tailcat.Link`; `src/Tailcat.Link/native/msquic/README.md`
+records how it was built and when it can go. `tailcat-demo` runs on it, which
+is how to check a Windows 10 machine: `natcheck`, then `listen` and
 `connect`, and a route that says direct.
 
 The protocol is specified byte for byte in [docs/relay1.md](relay1.md),
