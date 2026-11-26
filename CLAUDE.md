@@ -136,6 +136,14 @@ consequences worth remembering:
   bundled assemblies cannot load. CI packs and then actually consumes the
   package on every push, which is what catches this.
 
+**A release is two commits and a tag.** The change goes in a commit of its
+own (`feat:`/`fix:`), then `python Deploy/publish.py` bumps
+`Directory.Build.props` and pushes, then that bump alone is committed as
+`chore: <version>` and tagged on that commit with an annotated
+`v<version>` (`git tag -a v0.5.11 -m "Tailcat.Link 0.5.11"`). Every version
+commit since 0.2.0 has its tag; keep it so, because a tag is how a version
+on nuget.org is traced back to the source it was built from.
+
 Copyright headers are not decoration: files ported from Go (`src/Tailcat`,
 `src/Tailcat.Cli`, `src/Tailcat.WebDemo` and their tests) carry Tailscale's
 line, new files do not. `LICENSE` explains the split and ships in the package.
